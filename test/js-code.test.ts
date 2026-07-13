@@ -3,7 +3,6 @@
 import type * as Utils from '../src/js/utils';
 
 import {dirname} from 'path';
-
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 import transform from '../src/transform';
@@ -39,17 +38,36 @@ function render(markdown: string, options: {codeLineWrapping?: boolean} = {}) {
     return html;
 }
 
+// Asserts that a queried element exists, narrowing the type to non-null so tests
+// stay free of non-null assertions. A missing element means the plugin markup
+// drifted from what the client handler expects — that should fail loudly.
+function must<T>(value: T | null | undefined, name: string): T {
+    if (value === null || value === undefined) {
+        throw new Error(`Expected "${name}" to be present in the rendered markup`);
+    }
+    return value;
+}
+
 // Mounts real pipeline HTML into the jsdom document and returns handles to the
-// widget elements the client handler relies on. jsdom has no SVG animation API,
-// so we replace beginElement with a spy on the concrete <animate> element that
-// notifySuccess() resolves via getElementById(`visibileAnimation-<id>`).
+// widget elements the client handler relies on. `container`, `copyButton` and
+// `code` are always produced by the plugin, so they are asserted non-null here.
+// `wrapButton` is optional (only rendered with codeLineWrapping). jsdom has no
+// SVG animation API, so we replace beginElement with a spy on the concrete
+// <animate> element that notifySuccess() resolves via
+// getElementById(`visibileAnimation-<id>`).
 function mount(html: string) {
     document.body.innerHTML = html;
 
-    const container = document.querySelector<HTMLElement>('.yfm-code-floating-container');
-    const copyButton = document.querySelector<HTMLElement>('.yfm-clipboard-button');
+    const container = must(
+        document.querySelector<HTMLElement>('.yfm-code-floating-container'),
+        'container',
+    );
+    const copyButton = must(
+        document.querySelector<HTMLElement>('.yfm-clipboard-button'),
+        'copyButton',
+    );
+    const code = must(document.querySelector<HTMLElement>('pre code'), 'code');
     const wrapButton = document.querySelector<HTMLElement>('.yfm-wrapping-button');
-    const code = document.querySelector<HTMLElement>('pre code');
 
     const animate = document.querySelector<HTMLElement>('[id^="visibileAnimation-"]');
     if (animate) {
@@ -79,13 +97,9 @@ afterEach(() => {
 
 describe('js/code integration — real pipeline markup', () => {
     it('should expose the widget markup the client handler depends on', () => {
-        const {container, copyButton, code} = mount(render('```\nnpm install\n```'));
-
-        // These are the exact hooks src/js/code.ts queries. If the plugin drifts,
-        // any of them becomes null and the whole widget silently breaks.
-        expect(container).not.toBeNull();
-        expect(copyButton).not.toBeNull();
-        expect(code).not.toBeNull();
+        // mount() asserts that container/copyButton/code exist; if the plugin
+        // markup drifts from the selectors src/js/code.ts queries, this throws.
+        expect(() => mount(render('```\nnpm install\n```'))).not.toThrow();
     });
 
     it('should render the wrapping button only when codeLineWrapping is enabled', () => {
@@ -98,7 +112,7 @@ describe('js/code integration — copy button', () => {
     it('should copy the plain text content of a real rendered code block', async () => {
         const {copyButton} = mount(render('```\nnpm install\nnpm run build\n```'));
 
-        click(copyButton!);
+        click(copyButton);
         await flush();
 
         expect(mockedCopy).toHaveBeenCalledTimes(1);
@@ -108,7 +122,7 @@ describe('js/code integration — copy button', () => {
     it('should strip line-number decorations produced by showLineNumbers', async () => {
         const {copyButton} = mount(render('```text showLineNumbers\nline one\nline two\n```'));
 
-        click(copyButton!);
+        click(copyButton);
         await flush();
 
         // The .yfm-line-number spans injected by the plugin are removed on copy.
@@ -121,9 +135,9 @@ describe('js/code integration — copy button', () => {
         );
 
         // The pipeline must attach the raw prompt so the widget can strip it.
-        expect(code!.getAttribute('data-prompt')).toBe('$');
+        expect(code.getAttribute('data-prompt')).toBe('$');
 
-        click(copyButton!);
+        click(copyButton);
         await flush();
 
         // Prompt line loses the "$ " prefix; the output line stays intact.
@@ -135,7 +149,7 @@ describe('js/code integration — copy button', () => {
             render('```python prompt=">>>"\n>>> a = 1\n>>> print(a)\n1\n```'),
         );
 
-        click(copyButton!);
+        click(copyButton);
         await flush();
 
         expect(mockedCopy).toHaveBeenCalledWith('a = 1\nprint(a)\n1');
@@ -144,7 +158,7 @@ describe('js/code integration — copy button', () => {
     it('should combine line numbers and prompt stripping end-to-end', async () => {
         const {copyButton} = mount(render('```bash prompt="$" showLineNumbers\n$ ls\noutput\n```'));
 
-        click(copyButton!);
+        click(copyButton);
         await flush();
 
         expect(mockedCopy).toHaveBeenCalledWith('ls\noutput');
@@ -153,7 +167,7 @@ describe('js/code integration — copy button', () => {
     it('should preserve leading whitespace before an indented prompt', async () => {
         const {copyButton} = mount(render('```bash prompt="$"\n  $ echo hi\n```'));
 
-        click(copyButton!);
+        click(copyButton);
         await flush();
 
         // Indentation is preserved before the prompt is removed; the final
@@ -164,7 +178,7 @@ describe('js/code integration — copy button', () => {
     it('should reduce a prompt-only line to its leading whitespace', async () => {
         const {copyButton} = mount(render('```bash prompt="$"\n$ first\n$\n$ second\n```'));
 
-        click(copyButton!);
+        click(copyButton);
         await flush();
 
         expect(mockedCopy).toHaveBeenCalledWith('first\n\nsecond');
@@ -173,7 +187,7 @@ describe('js/code integration — copy button', () => {
     it('should trim surrounding whitespace of the final text', async () => {
         const {copyButton} = mount(render('```\n\n\nnpm install\n\n\n```'));
 
-        click(copyButton!);
+        click(copyButton);
         await flush();
 
         expect(mockedCopy).toHaveBeenCalledWith('npm install');
@@ -184,36 +198,39 @@ describe('js/code integration — copy button', () => {
             render('```text showLineNumbers\n# comment\nnpm install\n```'),
         );
 
-        click(copyButton!);
+        click(copyButton);
         await flush();
 
         // The clone is stripped, not the live DOM produced by the pipeline.
-        expect(code!.querySelector('.yfm-line-number')).not.toBeNull();
+        expect(code.querySelector('.yfm-line-number')).not.toBeNull();
     });
 
     it('should trigger the success animation via the visibileAnimation contract', async () => {
         const {copyButton, animate} = mount(render('```\nnpm install\n```'));
 
-        click(copyButton!);
+        click(copyButton);
         await flush();
 
         expect(
-            (animate as unknown as {beginElement: () => void}).beginElement,
+            (must(animate, 'animate') as unknown as {beginElement: () => void}).beginElement,
         ).toHaveBeenCalledTimes(1);
     });
 });
 
 describe('js/code integration — wrap button', () => {
     it('should toggle the "wrap" class on the real code element', () => {
-        const {wrapButton, code} = mount(render('```\nline\n```', {codeLineWrapping: true}));
+        const {wrapButton: maybeWrapButton, code} = mount(
+            render('```\nline\n```', {codeLineWrapping: true}),
+        );
+        const wrapButton = must(maybeWrapButton, 'wrapButton');
 
-        click(wrapButton!);
-        expect(code!.classList.contains('wrap')).toBe(true);
-        expect(wrapButton!.getAttribute('aria-pressed')).toBe('true');
+        click(wrapButton);
+        expect(code.classList.contains('wrap')).toBe(true);
+        expect(wrapButton.getAttribute('aria-pressed')).toBe('true');
 
-        click(wrapButton!);
-        expect(code!.classList.contains('wrap')).toBe(false);
-        expect(wrapButton!.getAttribute('aria-pressed')).toBe('false');
+        click(wrapButton);
+        expect(code.classList.contains('wrap')).toBe(false);
+        expect(wrapButton.getAttribute('aria-pressed')).toBe('false');
     });
 });
 
@@ -221,7 +238,7 @@ describe('js/code integration — event guards', () => {
     it('should ignore clicks that are not on a copy or wrap button', async () => {
         const {code} = mount(render('```\nnpm install\n```'));
 
-        click(code!);
+        click(code);
         await flush();
 
         expect(mockedCopy).not.toHaveBeenCalled();
