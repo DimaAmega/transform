@@ -232,7 +232,7 @@ function parseFenceInfo(info: string): {
     wrapLines: boolean;
     prompt?: string;
 } {
-    const promptMatch = info.match(/(?:^|\s)prompt="([^"]*)"/);
+    const promptMatch = /(?:^|\s)prompt="([^"]*)"/.exec(info);
     const prompt = promptMatch?.[1];
     const rest = promptMatch ? info.replace(promptMatch[0], ' ') : info;
 
